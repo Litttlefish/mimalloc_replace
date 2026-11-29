@@ -13,12 +13,14 @@ fn main() {
     build
         .define("MI_WIN_INIT_USE_RAW_DLLMAIN", "1")
         .define("MI_TLS_MODEL_WIN32", "1")
-        .define("MI_SKIP_COLLECT_ON_EXIT", "1");
+        .define("MI_OPT_FREE_SMALL", "1")
+        .define("MI_SKIP_COLLECT_ON_EXIT", "1")
+        .define("MI_NO_CXX_NEW_HANDLER", "1");
 
     if env::var_os("CARGO_FEATURE_DEBUG").is_some() {
-        build.define("MI_DEBUG", "3").define("MI_SHOW_ERRORS", "1");
+        build.define("MI_DEBUG", "2").define("MI_SHOW_ERRORS", "1");
     } else {
-        build.define("MI_DEBUG", "0");
+        build.define("MI_DEBUG", "0").define("NDEBUG", "1");
     }
     if build.get_compiler().is_like_msvc() || build.get_compiler().is_like_clang_cl() {
         if cfg!(target_feature = "avx2") {
@@ -28,6 +30,8 @@ fn main() {
         }
         build
             .cpp(true)
+            .flag("/TP")
+            .flag("/Zc:__cplusplus")
             .flag("/O2")
             .flag("/Ob2")
             .flag("/Oi")
@@ -35,7 +39,8 @@ fn main() {
             .flag("/Gy")
             .flag("/GL")
             .flag("/GT")
-            .flag("/Zc:inline"); // idk if this works
+            .flag("/Zc:inline") // idk if this works
+            .std("c++17");
         println!("cargo:rustc-link-arg=/ENTRY:raw_main");
     } else {
         if cfg!(target_feature = "avx2") {
@@ -57,7 +62,9 @@ fn main() {
             // .flag("-fms-extensions")
             .flag("-fomit-frame-pointer")
             .flag("-fvisibility=hidden")
-            .flag("-ftls-model=initial-exec");
+            .flag("-ftls-model=initial-exec")
+            .flag("-Wno-static-in-inline")
+            .flag_if_supported("-mno-outline");
         println!("cargo:rustc-link-arg=-Wl,--entry=raw_main");
     }
     build.compile("mimalloc");

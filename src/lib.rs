@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use core::{alloc::Layout, ffi::*};
+use core::{alloc::Layout, ffi::*, ptr::null_mut};
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -35,7 +35,7 @@ static GLOBAL: SelfAllocator = SelfAllocator; // of course we allocate ourselves
 
 unsafe extern "C" {
     unsafe fn _mi_auto_process_init();
-    unsafe fn _mi_thread_done();
+    unsafe fn _mi_thread_done(p: *mut c_void);
 
     unsafe fn mi_any_heap_contains(p: *const c_void) -> bool;
 
@@ -71,7 +71,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
-static mut HEAP: HANDLE = core::ptr::null_mut();
+static mut HEAP: HANDLE = null_mut();
 windows_link::link!("ntdll.dll" "system" fn RtlFreeHeap(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL);
 windows_link::link!("ntdll.dll" "system" fn RtlSizeHeap(heap: HANDLE, flags: u32, p: *const c_void) -> usize);
 windows_link::link!("ntdll.dll" "system" fn RtlReAllocateHeap(heap: HANDLE, flags: u32, p: *mut c_void, n: usize) -> *mut c_void);
@@ -90,7 +90,7 @@ unsafe fn expand_base(p: *mut c_void, n: usize) -> *mut c_void {
     unsafe {
         let ln = msize_base(p);
         if n > ln {
-            core::ptr::null_mut()
+            null_mut()
         } else if ln <= 0x4000 || n == 0 {
             p
         } else {
@@ -157,7 +157,7 @@ macro_rules! boilerplate {
                     core::hint::cold_path();
                     if likely_stable::unlikely($check) {
                         $free_fn($check_expr);
-                        core::ptr::null_mut()
+                        null_mut()
                     } else {
                         match $cold_count {
                             Some(alloc_size) => {
@@ -168,7 +168,7 @@ macro_rules! boilerplate {
                                 }
                                 allocated
                             }
-                            None => core::ptr::null_mut()
+                            None => null_mut()
                         }
                     }
                 }
@@ -233,7 +233,6 @@ macro_rules! acquire {
 
 extern "system" fn start(_: *mut c_void) -> u32 {
     unsafe {
-        let guard = core::mem::DropGuard::new(0, |_| _mi_thread_done());
         let mut session = neohook::DetourTransaction::begin();
         let module = GetModuleHandleW(w!("ucrtbase"));
         debug_assert!(!module.is_null(), "ucrtbase.dll not found in process");
@@ -424,7 +423,31 @@ extern "system" fn start(_: *mut c_void) -> u32 {
             .unwrap();
         session.update_all_threads();
         core::mem::forget(session.commit().expect("transaction failed"));
-        *guard
+    }
+    0
+}
+
+unsafe extern "system" fn spawn(r#fn: *mut ()) -> i32 {
+    let mut handle = null_mut();
+    unsafe {
+        NtCreateThreadEx(
+            &raw mut handle,
+            System::Threading::THREAD_ALL_ACCESS,
+            null_mut(),
+            System::Threading::GetCurrentProcess(),
+            r#fn,
+            if r#fn == spawn as _ {
+                start as _
+            } else {
+                null_mut()
+            },
+            if r#fn == spawn as _ { 0x22 } else { 0 }, // 2 = THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH | 0x20 = THREAD_CREATE_FLAGS_SKIP_LOADER_INIT
+            0,
+            0,
+            0,
+            null_mut(),
+        );
+        CloseHandle(handle)
     }
 }
 
@@ -433,25 +456,12 @@ unsafe extern "system" fn raw_main(_: HINSTANCE, reason: u32, _: *mut c_void) ->
     match reason {
         1 => unsafe {
             _mi_auto_process_init();
-            let mut handle = core::ptr::null_mut();
-            NtCreateThreadEx(
-                &raw mut handle,
-                System::Threading::THREAD_ALL_ACCESS,
-                core::ptr::null_mut(),
-                System::Threading::GetCurrentProcess(),
-                start as _,
-                core::ptr::null_mut(),
-                0x2, // THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH
-                0,
-                0,
-                0,
-                core::ptr::null_mut(),
-            );
-            CloseHandle(handle);
+            spawn(spawn as _);
+            let mut handle = null_mut();
             GetModuleHandleExW(1 | 4, start as _, &mut handle)
         },
         3 => unsafe {
-            _mi_thread_done();
+            _mi_thread_done(null_mut());
             TRUE
         },
         _ => TRUE,
