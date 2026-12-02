@@ -5,9 +5,13 @@ edition = "2024"
 links = "mimalloc"
 
 [dependencies]
-windows-sys = { version = "0.61.*", features = ["Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.101.*", features = [
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
 neohook = "0.16.*"
-windows-link = "0.100.*"
+windows-link = "0.101.*"
 likely_stable = "0.1.3"
 # wraith-rs = { version = "0.1.8", features = ["full"] }
 
