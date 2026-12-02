@@ -107,6 +107,14 @@ mimalloc 本身提供了`mimalloc-redirect.dll`和`minject.exe`，可以通过�
 
 由此我们就可以安全地在自己的 dllmain 函数里安排 mimalloc 初始化 / 注册tls回调进行线程回收等操作了。
 
+## full编译标记
+
+一些程序可能写得不规范（比如一些使用msvcrt的旧应用），会使用自己私有的free去释放来自ucrt堆的内存，这在原版是没有问题的，系统会找到对应内容释放，但在加入本模块后反而会导致崩溃，此时应使用full版本（对应 `full` 编译特性），该版本会在载入时主动hook 已加载的模块导出表中的HeapAlloc/Free等系列函数并进行判断，从而规避崩溃情况。
+
+此外它还顺便接管这些私有堆。
+
+除了上述情况以及部分x86程序外，平时没有必要使用full版本。
+
 ## DLC内容
 
 此 repo 内还附带了一份简易 Zig 构建文件，可以利用它将 mimalloc 编译成可供 `mimalloc-redirect.dll` 使用的 DLL 链接库，同样默认启用了 `avx2/sse4.2` 特性、 `MI_SKIP_COLLECT_ON_EXIT` 和 `MI_WIN_INIT_USE_RAW_DLLMAIN`，并忽略了TLS注册。

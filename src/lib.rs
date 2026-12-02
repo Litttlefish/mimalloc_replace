@@ -22,7 +22,7 @@ unsafe impl core::alloc::GlobalAlloc for SelfAllocator {
     }
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { mi_free_size(ptr.cast(), layout.size()) }
+        unsafe { mi_free_sized(ptr.cast(), layout.size()) }
     }
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
@@ -44,7 +44,7 @@ unsafe extern "C" {
     unsafe fn mi_calloc(c: usize, n: usize) -> *mut c_void;
     unsafe fn mi_realloc(p: *mut c_void, n: usize) -> *mut c_void;
     unsafe fn mi_free(p: *mut c_void);
-    unsafe fn mi_free_size(p: *mut c_void, size: usize);
+    unsafe fn mi_free_sized(p: *mut c_void, size: usize);
 
     unsafe fn mi_strdup(s: *const c_char) -> *mut c_char;
     unsafe fn mi_wcsdup(s: *const c_ushort) -> *mut c_ushort;
@@ -75,7 +75,145 @@ static mut HEAP: HANDLE = null_mut();
 windows_link::link!("ntdll.dll" "system" fn RtlFreeHeap(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL);
 windows_link::link!("ntdll.dll" "system" fn RtlSizeHeap(heap: HANDLE, flags: u32, p: *const c_void) -> usize);
 windows_link::link!("ntdll.dll" "system" fn RtlReAllocateHeap(heap: HANDLE, flags: u32, p: *mut c_void, n: usize) -> *mut c_void);
+windows_link::link!("ntdll.dll" "system" fn RtlValidateHeap(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL);
 windows_link::link!("ntdll.dll" "system" fn NtCreateThreadEx(handle: *mut HANDLE, access: u32, objattrib: *mut c_void, process: HANDLE, routine: *mut (), args: *mut c_void, create_flags: u32, zero_bits: usize, stack_size: usize, max_stack_size: usize, attrib_list: *mut c_void) -> NTSTATUS);
+
+#[cfg(feature = "full")]
+mod full {
+    use super::*;
+    use windows_sys::Win32::System::Memory::*;
+    unsafe extern "C" {
+        unsafe fn mi_rezalloc(p: *mut c_void, n: usize) -> *mut c_void;
+    }
+    windows_link::link!("kernelbase.dll" "system" fn RaiseException(code: u32, flags: u32, argn: u32, args: *const usize) -> !);
+    #[inline(always)]
+    unsafe fn check_yeet(p: *mut c_void, flags: u32) -> *mut c_void {
+        if p.is_null() && (flags & HEAP_GENERATE_EXCEPTIONS != 0) {
+            core::hint::cold_path();
+            unsafe { RaiseException(STATUS_NO_MEMORY as u32, 0, 0, core::ptr::null()) }
+        }
+        p
+    }
+    unsafe extern "system" fn checked_alloc(_: HANDLE, flags: u32, n: usize) -> *mut c_void {
+        unsafe {
+            check_yeet(
+                if flags & HEAP_ZERO_MEMORY == 0 {
+                    mi_malloc
+                } else {
+                    mi_zalloc
+                }(n),
+                flags,
+            )
+        }
+    }
+    unsafe extern "system" fn checked_free(heap: HANDLE, flags: u32, p: *mut c_void) -> BOOL {
+        unsafe {
+            if likely_stable::likely(mi_any_heap_contains(p)) {
+                mi_free(p);
+                TRUE
+            } else {
+                core::hint::cold_path();
+                RtlFreeHeap(heap, flags, p)
+            }
+        }
+    }
+    unsafe extern "system" fn checked_size(heap: HANDLE, flags: u32, p: *mut c_void) -> usize {
+        unsafe {
+            if likely_stable::likely(mi_any_heap_contains(p)) {
+                mi_usable_size(p)
+            } else {
+                core::hint::cold_path();
+                RtlSizeHeap(heap, flags, p)
+            }
+        }
+    }
+    unsafe extern "system" fn checked_validate(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL {
+        unsafe {
+            if likely_stable::likely(mi_any_heap_contains(p)) {
+                TRUE
+            } else {
+                core::hint::cold_path();
+                RtlValidateHeap(heap, flags, p)
+            }
+        }
+    }
+    unsafe extern "system" fn checked_realloc(
+        heap: HANDLE,
+        flags: u32,
+        p: *mut c_void,
+        n: usize,
+    ) -> *mut c_void {
+        unsafe {
+            if likely_stable::likely(mi_any_heap_contains(p)) {
+                match (flags & HEAP_ZERO_MEMORY, flags & HEAP_REALLOC_IN_PLACE_ONLY) {
+                    (0, 0) => check_yeet(mi_realloc(p, n), flags),
+                    (_, 0) => check_yeet(mi_rezalloc(p, n), flags),
+                    (0, _) => check_yeet(mi_expand(p, n), flags),
+                    (_, _) => {
+                        let ln = mi_usable_size(p);
+                        let new = check_yeet(mi_expand(p, n), flags);
+                        if n > ln {
+                            core::ptr::write_bytes(new.add(ln), 0, n - ln);
+                        }
+                        new
+                    }
+                }
+            } else {
+                core::hint::cold_path();
+                if flags & HEAP_REALLOC_IN_PLACE_ONLY == 0 {
+                    let ln = RtlSizeHeap(heap, flags & 1, p);
+                    let new = check_yeet(
+                        if flags & HEAP_ZERO_MEMORY == 0 {
+                            mi_malloc
+                        } else {
+                            mi_zalloc
+                        }(n),
+                        flags,
+                    );
+                    core::ptr::copy_nonoverlapping(p, new, n.min(ln));
+                    RtlFreeHeap(heap, flags & 1, p);
+                    new
+                } else {
+                    RtlReAllocateHeap(heap, flags, p, n)
+                }
+            }
+        }
+    }
+    pub fn hook_iat(session: &mut neohook::DetourTransaction) {
+        for module in neohook::enumerate_modules() {
+            for import in unsafe { neohook::enumerate_imports(module.base) }.unwrap() {
+                match import.name.as_deref() {
+                    Some(name @ "HeapAlloc") => {
+                        session
+                            .attach_iat(module.base, &import.dll, name, checked_alloc as _)
+                            .ok();
+                    }
+                    Some(name @ "HeapFree") => {
+                        session
+                            .attach_iat(module.base, &import.dll, name, checked_free as _)
+                            .ok();
+                    }
+                    Some(name @ "HeapSize") => {
+                        session
+                            .attach_iat(module.base, &import.dll, name, checked_size as _)
+                            .ok();
+                    }
+                    Some(name @ "HeapReAlloc") => {
+                        session
+                            .attach_iat(module.base, &import.dll, name, checked_realloc as _)
+                            .ok();
+                    }
+                    Some(name @ "HeapValidate") => {
+                        session
+                            .attach_iat(module.base, &import.dll, name, checked_validate as _)
+                            .ok();
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+}
 
 #[inline(always)]
 unsafe fn free_base(p: *const c_void) {
@@ -237,7 +375,8 @@ extern "system" fn start(_: *mut c_void) -> u32 {
         let module = GetModuleHandleW(w!("ucrtbase"));
         debug_assert!(!module.is_null(), "ucrtbase.dll not found in process");
         HEAP = System::Memory::GetProcessHeap();
-
+        #[cfg(feature = "full")]
+        full::hook_iat(&mut session);
         #[cfg(target_pointer_width = "64")]
         {
             session
@@ -441,7 +580,7 @@ unsafe extern "system" fn spawn(r#fn: *mut ()) -> i32 {
             } else {
                 null_mut()
             },
-            if r#fn == spawn as _ { 0x22 } else { 0 }, // 2 = THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH | 0x20 = THREAD_CREATE_FLAGS_SKIP_LOADER_INIT
+            if r#fn == spawn as _ { 2 } else { 0 }, // 2 = THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH | 0x20 = THREAD_CREATE_FLAGS_SKIP_LOADER_INIT
             0,
             0,
             0,

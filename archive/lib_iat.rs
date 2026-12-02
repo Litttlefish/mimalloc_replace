@@ -577,3 +577,29 @@ unsafe extern "system" fn raw_main(_: HINSTANCE, reason: u32, _: *mut c_void) ->
     }
     TRUE
 }
+
+// #[derive(Clone, Copy)]
+// #[repr(transparent)]
+// struct HeapCollection(Option<&'static [HANDLE]>);
+// impl HeapCollection {
+//     unsafe fn init() -> Self {
+//         unsafe {
+//             let size = GetProcessHeaps(0, null_mut());
+//             let buf = SelfAllocator.alloc(Layout::array::<HANDLE>(size as usize).unwrap());
+//             GetProcessHeaps(size, buf.cast());
+//             Self(Some(core::slice::from_raw_parts(buf.cast(), size as usize)))
+//         }
+//     }
+//     unsafe fn get(self, p: *const c_void) -> HANDLE {
+//         unsafe {
+//             self.0
+//                 .map(|arr| {
+//                     arr.iter()
+//                         .copied()
+//                         .find(|&heap| RtlValidateHeap(heap, 0, p) != 0)
+//                 })
+//                 .flatten()
+//                 .unwrap_unchecked()
+//         }
+//     }
+// }

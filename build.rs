@@ -5,7 +5,7 @@ fn main() {
     let mut build = cc::Build::new();
     let cargo_manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
     let manifest = Path::new(&cargo_manifest_dir).join("mimalloc");
-
+    println!("cargo:rerun-if-changed=build.rs");
     build
         .file(manifest.join("src").join("static.c"))
         .include(manifest.join("include"));

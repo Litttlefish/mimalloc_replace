@@ -53,7 +53,7 @@ In long-running scenarios, its final memory state will gradually approach that o
 
 **Self-hosting allocation** – The module’s own memory allocations directly use the built-in mimalloc allocator, so no deadlocks can occur.
 
-**No Trampoline** – Imitating original functions based on UCRT source code, leveraging low-level functions.
+**No Trampoline** – Imitating original functions based on UCRT source code, leveraging low-level ntdll functions.
 
 **Restoring original mimalloc behaviour** – Initializes the global process heap at startup and correctly calls `mi_thread_done` via TLS callback on thread exit to ensure timely reclamation of thread resources.
 
@@ -110,6 +110,14 @@ Therefore we can safely arrange mimalloc initialisation and register TLS callbac
 ## DLC Content
 
 This repository also contains a simple Zig build file that can be used to compile mimalloc into a DLL import library suitable for use with `mimalloc-redirect.dll`. It also enables `AVX2 / SSE4.2` features, `MI_SKIP_COLLECT_ON_EXIT`, and `MI_WIN_INIT_USE_RAW_DLLMAIN` by default, and ignores TLS registration.
+
+## Full Build Flag
+
+Some programs are written non-compliantly (for example, some old applications using msvcrt) and use their own private `free` to release memory allocated from the UCRT heap. This is fine in the original setup: the system will find the corresponding content and release it. However, after adding this module, it can instead cause crashes. In such cases, use the `full` build (corresponding to the `full` compile feature). This build actively hooks the `HeapAlloc`/`HeapFree` and related functions exported by already-loaded modules at load time and performs ownership checks, thereby avoiding such crashes.
+
+In addition, it also takes over these private heaps.
+
+Apart from the above cases and some x86 programs, there is generally no need to use the `full` build.
 
 ## Disclaimer
 
