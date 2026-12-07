@@ -603,3 +603,18 @@ unsafe extern "system" fn raw_main(_: HINSTANCE, reason: u32, _: *mut c_void) ->
 //         }
 //     }
 // }
+
+// #[inline]
+// unsafe fn expand_base(p: *mut c_void, n: usize) -> *mut c_void {
+//     unsafe {
+//         let ln = msize_base(p);
+//         if n > ln || ln == usize::MAX {
+//             null_mut()
+//         } else if ln <= 0x4000 || n == 0 {
+//             p
+//         } else {
+//             core::hint::cold_path();
+//             RtlReAllocateHeap(HEAP, 16, p, n)
+//         }
+//     }
+// }

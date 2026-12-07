@@ -5,9 +5,12 @@ fn main() {
     let mut build = cc::Build::new();
     let cargo_manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
     let manifest = Path::new(&cargo_manifest_dir).join("mimalloc");
+    let crate_src = Path::new(&cargo_manifest_dir).join("shim");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=shim/shim_impl.h");
     build
-        .file(manifest.join("src").join("static.c"))
+        // .file(manifest.join("src").join("static.c"))
+        .file(crate_src.join("mimalloc_unity.c"))
         .include(manifest.join("include"));
 
     build
@@ -15,13 +18,15 @@ fn main() {
         .define("MI_TLS_MODEL_WIN32", "1")
         .define("MI_OPT_FREE_SMALL", "1")
         .define("MI_SKIP_COLLECT_ON_EXIT", "1")
-        .define("MI_NO_CXX_NEW_HANDLER", "1");
+        .define("MI_NO_CXX_NEW_HANDLER", "1")
+        .define("MI_DEBUG", "0")
+        .define("NDEBUG", "1");
 
-    if env::var_os("CARGO_FEATURE_DEBUG").is_some() {
-        build.define("MI_DEBUG", "2").define("MI_SHOW_ERRORS", "1");
-    } else {
-        build.define("MI_DEBUG", "0").define("NDEBUG", "1");
-    }
+    // if env::var_os("CARGO_FEATURE_DEBUG").is_some() {
+    //     build.define("MI_DEBUG", "2").define("MI_SHOW_ERRORS", "1");
+    // } else {
+    //     build.define("MI_DEBUG", "0").define("NDEBUG", "1");
+    // }
     if build.get_compiler().is_like_msvc() || build.get_compiler().is_like_clang_cl() {
         if cfg!(target_feature = "avx2") {
             build.flag("/arch:AVX2").define("MI_OPT_SIMD", "1");

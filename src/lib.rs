@@ -22,7 +22,7 @@ unsafe impl core::alloc::GlobalAlloc for SelfAllocator {
     }
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { mi_free_sized(ptr.cast(), layout.size()) }
+        unsafe { mi_free_sized_aligned(ptr.cast(), layout.size(), layout.align()) }
     }
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
@@ -34,38 +34,34 @@ unsafe impl core::alloc::GlobalAlloc for SelfAllocator {
 static GLOBAL: SelfAllocator = SelfAllocator; // of course we allocate ourselves
 
 unsafe extern "C" {
-    unsafe fn _mi_auto_process_init();
-    unsafe fn _mi_thread_done(p: *mut c_void);
+    safe fn mi_any_heap_contains(p: *const c_void) -> bool;
 
-    unsafe fn mi_any_heap_contains(p: *const c_void) -> bool;
-
-    unsafe fn mi_malloc(n: usize) -> *mut c_void;
-    unsafe fn mi_zalloc(n: usize) -> *mut c_void;
-    unsafe fn mi_calloc(c: usize, n: usize) -> *mut c_void;
-    unsafe fn mi_realloc(p: *mut c_void, n: usize) -> *mut c_void;
-    unsafe fn mi_free(p: *mut c_void);
-    unsafe fn mi_free_sized(p: *mut c_void, size: usize);
+    unsafe fn mi_cfree(p: *mut c_void) -> bool;
+    unsafe fn mi_free_sized_aligned(p: *mut c_void, s: usize, a: usize);
 
     unsafe fn mi_strdup(s: *const c_char) -> *mut c_char;
     unsafe fn mi_wcsdup(s: *const c_ushort) -> *mut c_ushort;
     unsafe fn mi_dupenv_s(b: *mut *mut c_uchar, s: *mut usize, n: *const c_char) -> c_int;
     unsafe fn mi_wdupenv_s(b: *mut *mut c_ushort, s: *mut usize, n: *const c_ushort) -> c_int;
 
-    unsafe fn mi_expand(p_: *mut c_void, n: usize) -> *mut c_void;
     unsafe fn mi_usable_size(p: *const c_void) -> usize;
-    unsafe fn mi_recalloc(p: *mut c_void, c: usize, n: usize) -> *mut c_void;
 
     unsafe fn mi_malloc_aligned(n: usize, a: usize) -> *mut c_void;
     unsafe fn mi_zalloc_aligned(n: usize, a: usize) -> *mut c_void;
     unsafe fn mi_realloc_aligned(p: *mut c_void, n: usize, a: usize) -> *mut c_void;
-    unsafe fn mi_recalloc_aligned(p: *mut c_void, c: usize, n: usize, a: usize) -> *mut c_void;
+    unsafe fn mi_rezalloc_aligned_sized(
+        p: *mut c_void,
+        old: usize,
+        new: usize,
+        a: usize,
+    ) -> *mut c_void;
     unsafe fn mi_malloc_aligned_at(n: usize, a: usize, o: usize) -> *mut c_void;
     unsafe fn mi_zalloc_aligned_at(n: usize, a: usize, o: usize) -> *mut c_void;
     unsafe fn mi_realloc_aligned_at(p: *mut c_void, n: usize, a: usize, o: usize) -> *mut c_void;
-    unsafe fn mi_recalloc_aligned_at(
+    unsafe fn mi_rezalloc_aligned_at_sized(
         p: *mut c_void,
-        c: usize,
-        n: usize,
+        old: usize,
+        new: usize,
         a: usize,
         o: usize,
     ) -> *mut c_void;
@@ -74,8 +70,6 @@ unsafe extern "C" {
 static mut HEAP: HANDLE = null_mut();
 windows_link::link!("ntdll.dll" "system" fn RtlFreeHeap(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL);
 windows_link::link!("ntdll.dll" "system" fn RtlSizeHeap(heap: HANDLE, flags: u32, p: *const c_void) -> usize);
-windows_link::link!("ntdll.dll" "system" fn RtlReAllocateHeap(heap: HANDLE, flags: u32, p: *mut c_void, n: usize) -> *mut c_void);
-windows_link::link!("ntdll.dll" "system" fn RtlValidateHeap(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL);
 windows_link::link!("ntdll.dll" "system" fn NtCreateThreadEx(handle: *mut HANDLE, access: u32, objattrib: *mut c_void, process: HANDLE, routine: *mut (), args: *mut c_void, create_flags: u32, zero_bits: usize, stack_size: usize, max_stack_size: usize, attrib_list: *mut c_void) -> NTSTATUS);
 
 #[cfg(feature = "full")]
@@ -83,33 +77,42 @@ mod full {
     use super::*;
     use windows_sys::Win32::System::Memory::*;
     unsafe extern "C" {
-        unsafe fn mi_rezalloc(p: *mut c_void, n: usize) -> *mut c_void;
+        unsafe fn mi_szalloc(n: usize) -> *mut c_void;
+        unsafe fn mi_realloc(p: *mut c_void, n: usize) -> *mut c_void;
+        unsafe fn mi_expand(p: *mut c_void, n: usize) -> *mut c_void;
+        unsafe fn mi_rezalloc_sized(p: *mut c_void, old: usize, new: usize) -> *mut c_void;
     }
     windows_link::link!("kernelbase.dll" "system" fn RaiseException(code: u32, flags: u32, argn: u32, args: *const usize) -> !);
-    #[inline(always)]
-    unsafe fn check_yeet(p: *mut c_void, flags: u32) -> *mut c_void {
-        if p.is_null() && (flags & HEAP_GENERATE_EXCEPTIONS != 0) {
-            core::hint::cold_path();
-            unsafe { RaiseException(STATUS_NO_MEMORY as u32, 0, 0, core::ptr::null()) }
-        }
-        p
+    windows_link::link!("ntdll.dll" "system" fn RtlValidateHeap(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL);
+    macro_rules! yeet {
+        ($p:expr,$flags:expr) => {
+            if $p.is_null() {
+                if $flags & HEAP_GENERATE_EXCEPTIONS == 0 {
+                    return $p;
+                } else {
+                    core::hint::cold_path();
+                    RaiseException(STATUS_NO_MEMORY as u32, 0, 0, core::ptr::null())
+                }
+            } else {
+                $p
+            }
+        };
     }
     unsafe extern "system" fn checked_alloc(_: HANDLE, flags: u32, n: usize) -> *mut c_void {
         unsafe {
-            check_yeet(
+            yeet!(
                 if flags & HEAP_ZERO_MEMORY == 0 {
-                    mi_malloc
+                    mi_smalloc
                 } else {
-                    mi_zalloc
+                    mi_szalloc
                 }(n),
-                flags,
+                flags
             )
         }
     }
     unsafe extern "system" fn checked_free(heap: HANDLE, flags: u32, p: *mut c_void) -> BOOL {
         unsafe {
-            if likely_stable::likely(mi_any_heap_contains(p)) {
-                mi_free(p);
+            if likely_stable::unlikely(p.is_null()) || likely_stable::likely(mi_cfree(p)) {
                 TRUE
             } else {
                 core::hint::cold_path();
@@ -118,23 +121,21 @@ mod full {
         }
     }
     unsafe extern "system" fn checked_size(heap: HANDLE, flags: u32, p: *mut c_void) -> usize {
-        unsafe {
-            if likely_stable::likely(mi_any_heap_contains(p)) {
-                mi_usable_size(p)
-            } else {
-                core::hint::cold_path();
-                RtlSizeHeap(heap, flags, p)
-            }
+        if likely_stable::unlikely(p.is_null()) {
+            usize::MAX
+        } else if likely_stable::likely(mi_any_heap_contains(p)) {
+            unsafe { mi_usable_size(p) }
+        } else {
+            core::hint::cold_path();
+            unsafe { RtlSizeHeap(heap, flags, p) }
         }
     }
     unsafe extern "system" fn checked_validate(heap: HANDLE, flags: u32, p: *const c_void) -> BOOL {
-        unsafe {
-            if likely_stable::likely(mi_any_heap_contains(p)) {
-                TRUE
-            } else {
-                core::hint::cold_path();
-                RtlValidateHeap(heap, flags, p)
-            }
+        if likely_stable::likely(mi_any_heap_contains(p)) {
+            TRUE
+        } else {
+            core::hint::cold_path();
+            unsafe { RtlValidateHeap(heap, flags, p) }
         }
     }
     unsafe extern "system" fn checked_realloc(
@@ -144,44 +145,57 @@ mod full {
         n: usize,
     ) -> *mut c_void {
         unsafe {
-            if likely_stable::likely(mi_any_heap_contains(p)) {
-                match (flags & HEAP_ZERO_MEMORY, flags & HEAP_REALLOC_IN_PLACE_ONLY) {
-                    (0, 0) => check_yeet(mi_realloc(p, n), flags),
-                    (_, 0) => check_yeet(mi_rezalloc(p, n), flags),
-                    (0, _) => check_yeet(mi_expand(p, n), flags),
-                    (_, _) => {
-                        let ln = mi_usable_size(p);
-                        let new = check_yeet(mi_expand(p, n), flags);
+            if likely_stable::unlikely(p.is_null()) {
+                yeet!(
+                    if flags & HEAP_ZERO_MEMORY == 0 {
+                        mi_smalloc
+                    } else {
+                        mi_szalloc
+                    }(n),
+                    flags
+                )
+            } else {
+                if likely_stable::likely(mi_any_heap_contains(p)) {
+                    if flags & HEAP_REALLOC_IN_PLACE_ONLY != 0 {
+                        mi_expand(p, n)
+                    } else if flags & HEAP_ZERO_MEMORY != 0 {
+                        mi_rezalloc_sized(p, usize::MAX, n)
+                    } else {
+                        mi_realloc(p, n)
+                    }
+                } else {
+                    core::hint::cold_path();
+                    let ln = RtlSizeHeap(heap, flags & 1, p);
+                    if flags & HEAP_REALLOC_IN_PLACE_ONLY != 0 {
                         if n > ln {
-                            core::ptr::write_bytes(new.add(ln), 0, n - ln);
+                            yeet!(null_mut::<c_void>(), flags)
+                        } else {
+                            p
                         }
+                    } else {
+                        let new = yeet!(
+                            if flags & HEAP_ZERO_MEMORY == 0 {
+                                mi_smalloc
+                            } else {
+                                mi_szalloc
+                            }(n),
+                            flags
+                        );
+                        core::ptr::copy_nonoverlapping(p, new, n.min(ln));
+                        RtlFreeHeap(heap, flags & 1, p);
                         new
                     }
-                }
-            } else {
-                core::hint::cold_path();
-                if flags & HEAP_REALLOC_IN_PLACE_ONLY == 0 {
-                    let ln = RtlSizeHeap(heap, flags & 1, p);
-                    let new = check_yeet(
-                        if flags & HEAP_ZERO_MEMORY == 0 {
-                            mi_malloc
-                        } else {
-                            mi_zalloc
-                        }(n),
-                        flags,
-                    );
-                    core::ptr::copy_nonoverlapping(p, new, n.min(ln));
-                    RtlFreeHeap(heap, flags & 1, p);
-                    new
-                } else {
-                    RtlReAllocateHeap(heap, flags, p, n)
                 }
             }
         }
     }
     pub fn hook_iat(session: &mut neohook::DetourTransaction) {
         for module in neohook::enumerate_modules() {
-            for import in unsafe { neohook::enumerate_imports(module.base) }.unwrap() {
+            let imports = match unsafe { neohook::enumerate_imports(module.base) } {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            for import in imports {
                 match import.name.as_deref() {
                     Some(name @ "HeapAlloc") => {
                         session
@@ -215,29 +229,6 @@ mod full {
     }
 }
 
-#[inline(always)]
-unsafe fn free_base(p: *const c_void) {
-    unsafe { RtlFreeHeap(HEAP, 0, p) };
-}
-#[inline(always)]
-unsafe fn msize_base(p: *const c_void) -> usize {
-    unsafe { RtlSizeHeap(HEAP, 0, p) }
-}
-#[inline]
-unsafe fn expand_base(p: *mut c_void, n: usize) -> *mut c_void {
-    unsafe {
-        let ln = msize_base(p);
-        if n > ln {
-            null_mut()
-        } else if ln <= 0x4000 || n == 0 {
-            p
-        } else {
-            core::hint::cold_path();
-            RtlReAllocateHeap(HEAP, 16, p, n)
-        }
-    }
-}
-
 const PTR_SIZE: usize = size_of::<*const c_void>();
 #[inline(always)]
 fn restore_base(p: *const c_void) -> *const c_void {
@@ -251,7 +242,7 @@ fn restore_base(p: *const c_void) -> *const c_void {
 unsafe fn custom_aligned_msize(p: *const c_void, a: usize, o: usize) -> usize {
     if likely_stable::likely(!p.is_null()) {
         unsafe {
-            msize_base(restore_base(p))
+            RtlSizeHeap(HEAP, 0, restore_base(p))
                 - (o.wrapping_neg() & (PTR_SIZE - 1))
                 - (a.max(PTR_SIZE) - 1)
                 - PTR_SIZE
@@ -263,104 +254,120 @@ unsafe fn custom_aligned_msize(p: *const c_void, a: usize, o: usize) -> usize {
 
 #[inline(always)]
 unsafe fn custom_aligned_free(p: *const c_void) {
-    if likely_stable::likely(!p.is_null()) {
-        unsafe {
-            free_base(restore_base(p));
-        }
+    unsafe {
+        RtlFreeHeap(HEAP, 0, restore_base(p));
     }
 }
 
 macro_rules! boilerplate {
     (fn $name:ident($($pname:ident:$ptype:ty),*) -> $ret:ty
-        where mi=$mi:ident($($mi_arg:expr),*), func=$func:ident, check_ptr=$check_expr:expr) => {
-        unsafe extern "C" fn $name($($pname:$ptype),*) -> $ret {
-            unsafe {
-                if likely_stable::likely(mi_any_heap_contains($check_expr)) {
-                    $mi($($mi_arg),*)
-                } else {
-                    core::hint::cold_path();
-                    $func($($pname),*)
-                }
-            }
-        }
-    };
-    (fn $name:ident($($pname:ident:$ptype:ty),*) -> $ret:ty
-        where mi=$mi:ident, check_ptr=$check_expr:expr, check($check:expr), size=$size_fn:ident($($size:expr),*),free=$free_fn:ident,
-            cold_mi=$cold_mi:ident($cold_count:expr$(,$cold_arg:ident)*)) => {
+        where mi=$mi:ident, check_ptr=$check_expr:expr, size=$size_fn:ident($($size:expr),*),free=$free_fn:ident,
+            cold_mi=$cold_mi:ident($check:ident$(,$cold_arg:ident)*)) => {
         unsafe extern "C" fn $name($($pname:$ptype),*) -> $ret {
             unsafe {
                 if likely_stable::likely(mi_any_heap_contains($check_expr)) || $check_expr.is_null() {
                     $mi($($pname),*)
                 } else {
                     core::hint::cold_path();
-                    if likely_stable::unlikely($check) {
+                    if likely_stable::unlikely($check == 0) {
                         $free_fn($check_expr);
                         null_mut()
                     } else {
-                        match $cold_count {
-                            Some(alloc_size) => {
-                                let allocated = $cold_mi(alloc_size,$($cold_arg),*);
-                                if likely_stable::likely(!allocated.is_null()) {
-                                    core::ptr::copy_nonoverlapping($check_expr, allocated, $size_fn($($size),*).min(alloc_size));
-                                    $free_fn($check_expr);
-                                }
-                                allocated
+                        let allocated = $cold_mi($check,$($cold_arg),*);
+                        if likely_stable::likely(!allocated.is_null()) {
+                            core::ptr::copy_nonoverlapping($check_expr, allocated, $size_fn($($size),*).min($check));
+                            $free_fn($check_expr);
+                        }
+                        allocated
+                    }
+                }
+            }
+        }
+    };
+    (fn $name:ident($p:ident:$ptr:ty,$c:ident:$cty:ty,$n:ident:$nty:ty,$($pname:ident:$ptype:ty),*) -> $ret:ty
+        where mi=$mi:ident, size=$size_fn:ident($($size:expr),*),free=$free_fn:ident,
+            cold_mi=$cold_mi:ident($cold_count:expr$(,$cold_arg:ident)*)) => {
+        unsafe extern "C" fn $name($p:$ptr,$c:$cty,$n:$nty,$($pname:$ptype),*) -> $ret {
+            unsafe {
+                if let Some(alloc_size) = $cold_count{
+                    if likely_stable::likely(mi_any_heap_contains($p)) || $p.is_null() {
+                        $mi($p,usize::MAX,alloc_size,$($pname),*)
+                    } else {
+                        core::hint::cold_path();
+                        if likely_stable::unlikely($n==0||$c==0) {
+                            $free_fn($p);
+                            null_mut()
+                        } else {
+                            let allocated = $cold_mi(alloc_size,$($cold_arg),*);
+                            if likely_stable::likely(!allocated.is_null()) {
+                                core::ptr::copy_nonoverlapping($p, allocated, $size_fn($($size),*).min(alloc_size));
+                                $free_fn($p);
                             }
-                            None => null_mut()
+                            allocated
                         }
                     }
+                } else {
+                    null_mut()
                 }
             }
         }
     };
 }
 
-boilerplate! {
-    fn mi_sexpand(p: *mut c_void, a: usize) -> *mut c_void
-    where mi = mi_expand(p, a), func = expand_base, check_ptr = p
-}
-boilerplate! {
-    fn mi_sfree(p: *mut c_void) -> ()
-    where mi = mi_free(p), func = free_base, check_ptr = p
-}
-boilerplate! {
-    fn mi_smsize(p: *const c_void) -> usize
-    where mi = mi_usable_size(p), func = msize_base, check_ptr = p
-}
-boilerplate! {
-    fn mi_sfree_aligned(p: *mut c_void) -> ()
-    where mi = mi_free(p), func = custom_aligned_free, check_ptr = p
-}
-boilerplate! {
-    fn mi_smsize_aligned(p: *const c_void, a: usize, o: usize) -> usize
-    where mi = mi_usable_size(p), func = custom_aligned_msize, check_ptr = p
+unsafe extern "C" {
+    unsafe fn mre_init(
+        nt_heap: *mut c_void,
+        free_heap: *mut (),
+        size_heap: *mut (),
+        // realloc_heap: *mut (),
+    );
+    unsafe fn mre_auto_process_init();
+    unsafe fn mre_thread_done();
+
+    unsafe fn mi_smalloc(n: usize) -> *mut c_void;
+    unsafe fn mi_scalloc(c: usize, n: usize) -> *mut c_void;
+    unsafe fn mi_srealloc(p: *mut c_void, n: usize) -> *mut c_void;
+    unsafe fn mi_sexpand(p: *mut c_void, n: usize) -> *mut c_void;
+    unsafe fn mi_sfree(p: *mut c_void);
+
+    unsafe fn mi_smsize(p: *const c_void) -> usize;
+    unsafe fn mi_srecalloc(p: *mut c_void, c: usize, n: usize) -> *mut c_void;
 }
 
-boilerplate! {
-    fn mi_srealloc(p: *mut c_void, n: usize) -> *mut c_void
-    where mi = mi_realloc, check_ptr = p, check(n == 0), size = msize_base(p), free = free_base, cold_mi = mi_malloc(Some(n))
+unsafe extern "C" fn mi_sfree_aligned(p: *mut c_void) {
+    if likely_stable::likely(!p.is_null()) {
+        unsafe {
+            if likely_stable::unlikely(!mi_cfree(p)) {
+                custom_aligned_free(p);
+            }
+        }
+    }
 }
-boilerplate! {
-    fn mi_srecalloc(p: *mut c_void, c: usize, n: usize) -> *mut c_void
-    where mi = mi_recalloc, check_ptr = p, check(n == 0 || c == 0), size = msize_base(p), free = free_base, cold_mi = mi_zalloc(c.checked_mul(n))
+
+unsafe extern "C" fn mi_smsize_aligned(p: *const c_void, a: usize, o: usize) -> usize {
+    if likely_stable::likely(mi_any_heap_contains(p)) {
+        unsafe { mi_usable_size(p) }
+    } else {
+        unsafe { custom_aligned_msize(p, a, o) }
+    }
 }
 
 boilerplate! {
     fn mi_srealloc_aligned(p: *mut c_void, n: usize, a: usize) -> *mut c_void
-    where mi = mi_realloc_aligned, check_ptr = p, check(n == 0), size = custom_aligned_msize(p, a, 0), free = custom_aligned_free, cold_mi = mi_malloc_aligned(Some(n), a)
+    where mi = mi_realloc_aligned, check_ptr = p, size = custom_aligned_msize(p, a, 0), free = custom_aligned_free, cold_mi = mi_malloc_aligned(n, a)
 }
 boilerplate! {
     fn mi_srecalloc_aligned(p: *mut c_void, c: usize, n: usize, a: usize) -> *mut c_void
-    where mi = mi_recalloc_aligned, check_ptr = p, check(n == 0 || c == 0), size = custom_aligned_msize(p, a, 0), free = custom_aligned_free, cold_mi = mi_zalloc_aligned(c.checked_mul(n), a)
+    where mi = mi_rezalloc_aligned_sized, size = custom_aligned_msize(p, a, 0), free = custom_aligned_free, cold_mi = mi_zalloc_aligned(c.checked_mul(n), a)
 }
 
 boilerplate! {
     fn mi_srealloc_aligned_at(p: *mut c_void, n: usize, a: usize, o: usize) -> *mut c_void
-    where mi = mi_realloc_aligned_at, check_ptr = p, check(n == 0), size = custom_aligned_msize(p, a, o), free = custom_aligned_free, cold_mi = mi_malloc_aligned_at(Some(n), a, o)
+    where mi = mi_realloc_aligned_at, check_ptr = p, size = custom_aligned_msize(p, a, o), free = custom_aligned_free, cold_mi = mi_malloc_aligned_at(n, a, o)
 }
 boilerplate! {
     fn mi_srecalloc_aligned_at(p: *mut c_void, c: usize, n: usize, a: usize, o: usize) -> *mut c_void
-    where mi = mi_recalloc_aligned_at, check_ptr = p, check(n == 0 || c == 0), size = custom_aligned_msize(p, a, o), free = custom_aligned_free, cold_mi = mi_zalloc_aligned_at(c.checked_mul(n), a, o)
+    where mi = mi_rezalloc_aligned_at_sized, size = custom_aligned_msize(p, a, o), free = custom_aligned_free, cold_mi = mi_zalloc_aligned_at(c.checked_mul(n), a, o)
 }
 
 macro_rules! acquire {
@@ -375,21 +382,27 @@ extern "system" fn start(_: *mut c_void) -> u32 {
         let module = GetModuleHandleW(w!("ucrtbase"));
         debug_assert!(!module.is_null(), "ucrtbase.dll not found in process");
         HEAP = System::Memory::GetProcessHeap();
+        mre_init(
+            HEAP,
+            RtlFreeHeap as _,
+            RtlSizeHeap as _,
+            // RtlReAllocateHeap as _,
+        );
         #[cfg(feature = "full")]
         full::hook_iat(&mut session);
         #[cfg(target_pointer_width = "64")]
         {
             session
-                .attach(acquire!(module, c"_malloc_base"), mi_malloc as _)
+                .attach(acquire!(module, c"_malloc_base"), mi_smalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_o__malloc_base"), mi_malloc as _)
+                .attach(acquire!(module, c"_o__malloc_base"), mi_smalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_calloc_base"), mi_calloc as _)
+                .attach(acquire!(module, c"_calloc_base"), mi_scalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_o__calloc_base"), mi_calloc as _)
+                .attach(acquire!(module, c"_o__calloc_base"), mi_scalloc as _)
                 .unwrap();
             session
                 .attach(acquire!(module, c"_free_base"), mi_sfree as _)
@@ -406,16 +419,16 @@ extern "system" fn start(_: *mut c_void) -> u32 {
         }
 
         session
-            .attach(acquire!(module, c"malloc"), mi_malloc as _)
+            .attach(acquire!(module, c"malloc"), mi_smalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o_malloc"), mi_malloc as _)
+            .attach(acquire!(module, c"_o_malloc"), mi_smalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"calloc"), mi_calloc as _)
+            .attach(acquire!(module, c"calloc"), mi_scalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o_calloc"), mi_calloc as _)
+            .attach(acquire!(module, c"_o_calloc"), mi_scalloc as _)
             .unwrap();
         session
             .attach(acquire!(module, c"realloc"), mi_srealloc as _)
@@ -594,13 +607,13 @@ unsafe extern "system" fn spawn(r#fn: *mut ()) -> i32 {
 unsafe extern "system" fn raw_main(_: HINSTANCE, reason: u32, _: *mut c_void) -> BOOL {
     match reason {
         1 => unsafe {
-            _mi_auto_process_init();
+            mre_auto_process_init();
             spawn(spawn as _);
             let mut handle = null_mut();
             GetModuleHandleExW(1 | 4, start as _, &mut handle)
         },
         3 => unsafe {
-            _mi_thread_done(null_mut());
+            mre_thread_done();
             TRUE
         },
         _ => TRUE,
