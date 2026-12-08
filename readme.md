@@ -36,8 +36,7 @@ Additionally, the original `_expand` function has been slightly modified in line
 
 1. Check the original memory block size.
 2. If it is an expansion, directly reject it and return null, forcing it to use the movable reallocation route to migrate to the mimalloc heap.
-3. If it is a shrinkage and the original memory block size is less than `0x4000` (the maximum size of a single block in the LFH heap), return the original pointer.
-4. If neither, attempt to call `RtlReAllocateHeap` for in-place shrinkage.
+3. If it is a shrinkage, return the original pointer.
 
 As the program runs, active data from the old heap is gradually “digested” and migrated into mimalloc.
 

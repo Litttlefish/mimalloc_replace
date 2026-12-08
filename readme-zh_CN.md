@@ -36,8 +36,7 @@ mimalloc 本身提供了`mimalloc-redirect.dll`和`minject.exe`，可以通过�
 
 1. 检查原内存块尺寸
 2. 如果是扩容，直接拒绝并返回 null，使其使用可移动路线重分配至 mimalloc 堆
-3. 如果是缩容且原内存块尺寸小于 `0x4000` (LFH 堆单个块的最大尺寸)则返回原指针
-4. 都不是才会尝试调用 `RtlReAllocateHeap` 进行原地缩容操作
+3. 如果是缩容则返回原指针
 
 随着程序运行，旧堆的活跃数据会被逐渐“消化”并迁移至 mimalloc。
 
