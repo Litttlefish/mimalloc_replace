@@ -315,12 +315,7 @@ macro_rules! boilerplate {
 }
 
 unsafe extern "C" {
-    unsafe fn mre_init(
-        nt_heap: *mut c_void,
-        free_heap: *mut (),
-        size_heap: *mut (),
-        // realloc_heap: *mut (),
-    );
+    unsafe fn mre_init(nt_heap: *mut c_void, free_heap: *mut (), size_heap: *mut ());
     unsafe fn mre_auto_process_init();
     unsafe fn mre_thread_done();
 
@@ -382,12 +377,7 @@ extern "system" fn start(_: *mut c_void) -> u32 {
         let module = GetModuleHandleW(w!("ucrtbase"));
         debug_assert!(!module.is_null(), "ucrtbase.dll not found in process");
         HEAP = System::Memory::GetProcessHeap();
-        mre_init(
-            HEAP,
-            RtlFreeHeap as _,
-            RtlSizeHeap as _,
-            // RtlReAllocateHeap as _,
-        );
+        mre_init(HEAP, RtlFreeHeap as _, RtlSizeHeap as _);
         #[cfg(feature = "full")]
         full::hook_iat(&mut session);
         #[cfg(target_pointer_width = "64")]

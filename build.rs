@@ -38,12 +38,6 @@ fn main() {
             .flag("/TP")
             .flag("/Zc:__cplusplus")
             .flag("/O2")
-            .flag("/Ob2")
-            .flag("/Oi")
-            .flag("/Oy")
-            .flag("/Gy")
-            .flag("/GL")
-            .flag("/GT")
             .flag("/Zc:inline") // idk if this works
             .std("c++17");
         println!("cargo:rustc-link-arg=/ENTRY:raw_main");
