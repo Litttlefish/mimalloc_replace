@@ -31,14 +31,16 @@ fn main() {
         if cfg!(target_feature = "avx2") {
             build.flag("/arch:AVX2").define("MI_OPT_SIMD", "1");
         } else if cfg!(target_feature = "sse4.2") {
-            build.flag("/arch:SSE4.2").define("MI_OPT_SIMD", "1");
+            // build.flag("/arch:SSE4.2").define("MI_OPT_SIMD", "1");
         }
         build
             .cpp(true)
-            .flag("/TP")
             .flag("/Zc:__cplusplus")
             .flag("/O2")
-            .flag("/Zc:inline") // idk if this works
+            .flag("/Zc:inline")
+            .flag("/GT")
+            .flag("/Gy")
+            .flag("/Ob3")
             .std("c++17");
         println!("cargo:rustc-link-arg=/ENTRY:raw_main");
     } else {
@@ -49,14 +51,16 @@ fn main() {
                 .define("MI_OPT_SIMD", "1");
         } else if cfg!(target_feature = "sse4.2") {
             build
-                .flag("-march=haswell")
+                .flag("-march=nehalem")
                 .flag("-msse4.2")
                 .define("MI_OPT_SIMD", "1");
         }
         build
             .flag("-Wno-unknown-pragmas")
             .flag("-Wno-date-time")
-            .flag("-flto=thin")
+            .flag("-flto")
+            .flag("-ffunction-sections")
+            .flag("-fdata-sections")
             .flag("-O3")
             // .flag("-fms-extensions")
             .flag("-fomit-frame-pointer")

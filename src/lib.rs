@@ -383,187 +383,187 @@ extern "system" fn start(_: *mut c_void) -> u32 {
         #[cfg(target_pointer_width = "64")]
         {
             session
-                .attach(acquire!(module, c"_malloc_base"), mi_smalloc as _)
+                .attach_patch(acquire!(module, c"_malloc_base"), mi_smalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_o__malloc_base"), mi_smalloc as _)
+                .attach_patch(acquire!(module, c"_o__malloc_base"), mi_smalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_calloc_base"), mi_scalloc as _)
+                .attach_patch(acquire!(module, c"_calloc_base"), mi_scalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_o__calloc_base"), mi_scalloc as _)
+                .attach_patch(acquire!(module, c"_o__calloc_base"), mi_scalloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_free_base"), mi_sfree as _)
+                .attach_patch(acquire!(module, c"_free_base"), mi_sfree as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_o__free_base"), mi_sfree as _)
+                .attach_patch(acquire!(module, c"_o__free_base"), mi_sfree as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_realloc_base"), mi_srealloc as _)
+                .attach_patch(acquire!(module, c"_realloc_base"), mi_srealloc as _)
                 .unwrap();
             session
-                .attach(acquire!(module, c"_o__realloc_base"), mi_srealloc as _)
+                .attach_patch(acquire!(module, c"_o__realloc_base"), mi_srealloc as _)
                 .unwrap();
         }
 
         session
-            .attach(acquire!(module, c"malloc"), mi_smalloc as _)
+            .attach_patch(acquire!(module, c"malloc"), mi_smalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o_malloc"), mi_smalloc as _)
+            .attach_patch(acquire!(module, c"_o_malloc"), mi_smalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"calloc"), mi_scalloc as _)
+            .attach_patch(acquire!(module, c"calloc"), mi_scalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o_calloc"), mi_scalloc as _)
+            .attach_patch(acquire!(module, c"_o_calloc"), mi_scalloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"realloc"), mi_srealloc as _)
+            .attach_patch(acquire!(module, c"realloc"), mi_srealloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o_realloc"), mi_srealloc as _)
+            .attach_patch(acquire!(module, c"_o_realloc"), mi_srealloc as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"free"), mi_sfree as _)
+            .attach_patch(acquire!(module, c"free"), mi_sfree as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o_free"), mi_sfree as _)
-            .unwrap();
-
-        session
-            .attach(acquire!(module, c"_strdup"), mi_strdup as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_o__strdup"), mi_strdup as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_wcsdup"), mi_wcsdup as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_o__wcsdup"), mi_wcsdup as _)
+            .attach_patch(acquire!(module, c"_o_free"), mi_sfree as _)
             .unwrap();
 
         session
-            .attach(acquire!(module, c"_dupenv_s"), mi_dupenv_s as _)
+            .attach_patch(acquire!(module, c"_strdup"), mi_strdup as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o__dupenv_s"), mi_dupenv_s as _)
+            .attach_patch(acquire!(module, c"_o__strdup"), mi_strdup as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_wdupenv_s"), mi_wdupenv_s as _)
+            .attach_patch(acquire!(module, c"_wcsdup"), mi_wcsdup as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o__wdupenv_s"), mi_wdupenv_s as _)
-            .unwrap();
-
-        session
-            .attach(acquire!(module, c"_expand"), mi_sexpand as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_o__expand"), mi_sexpand as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_msize"), mi_smsize as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_o__msize"), mi_smsize as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_recalloc"), mi_srecalloc as _)
-            .unwrap();
-        session
-            .attach(acquire!(module, c"_o__recalloc"), mi_srecalloc as _)
+            .attach_patch(acquire!(module, c"_o__wcsdup"), mi_wcsdup as _)
             .unwrap();
 
         session
-            .attach(acquire!(module, c"_aligned_malloc"), mi_malloc_aligned as _)
+            .attach_patch(acquire!(module, c"_dupenv_s"), mi_dupenv_s as _)
             .unwrap();
         session
-            .attach(
+            .attach_patch(acquire!(module, c"_o__dupenv_s"), mi_dupenv_s as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_wdupenv_s"), mi_wdupenv_s as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_o__wdupenv_s"), mi_wdupenv_s as _)
+            .unwrap();
+
+        session
+            .attach_patch(acquire!(module, c"_expand"), mi_sexpand as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_o__expand"), mi_sexpand as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_msize"), mi_smsize as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_o__msize"), mi_smsize as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_recalloc"), mi_srecalloc as _)
+            .unwrap();
+        session
+            .attach_patch(acquire!(module, c"_o__recalloc"), mi_srecalloc as _)
+            .unwrap();
+
+        session
+            .attach_patch(acquire!(module, c"_aligned_malloc"), mi_malloc_aligned as _)
+            .unwrap();
+        session
+            .attach_patch(
                 acquire!(module, c"_o__aligned_malloc"),
                 mi_malloc_aligned as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_aligned_realloc"),
                 mi_srealloc_aligned as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_o__aligned_realloc"),
                 mi_srealloc_aligned as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_aligned_recalloc"),
                 mi_srecalloc_aligned as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_o__aligned_recalloc"),
                 mi_srecalloc_aligned as _,
             )
             .unwrap();
         session
-            .attach(acquire!(module, c"_aligned_msize"), mi_smsize_aligned as _)
+            .attach_patch(acquire!(module, c"_aligned_msize"), mi_smsize_aligned as _)
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_o__aligned_msize"),
                 mi_smsize_aligned as _,
             )
             .unwrap();
         session
-            .attach(acquire!(module, c"_aligned_free"), mi_sfree_aligned as _)
+            .attach_patch(acquire!(module, c"_aligned_free"), mi_sfree_aligned as _)
             .unwrap();
         session
-            .attach(acquire!(module, c"_o__aligned_free"), mi_sfree_aligned as _)
+            .attach_patch(acquire!(module, c"_o__aligned_free"), mi_sfree_aligned as _)
             .unwrap();
 
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_aligned_offset_malloc"),
                 mi_malloc_aligned_at as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_o__aligned_offset_malloc"),
                 mi_malloc_aligned_at as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_aligned_offset_realloc"),
                 mi_srealloc_aligned_at as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_o__aligned_offset_realloc"),
                 mi_srealloc_aligned_at as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_aligned_offset_recalloc"),
                 mi_srecalloc_aligned_at as _,
             )
             .unwrap();
         session
-            .attach(
+            .attach_patch(
                 acquire!(module, c"_o__aligned_offset_recalloc"),
                 mi_srecalloc_aligned_at as _,
             )
             .unwrap();
-        session.update_all_threads();
+        // session.update_all_threads();
         core::mem::forget(session.commit().expect("transaction failed"));
     }
     0

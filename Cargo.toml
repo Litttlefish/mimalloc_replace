@@ -10,7 +10,8 @@ windows-sys = { version = "0.101.*", features = [
     "Win32_System_Memory",
     "Win32_System_Threading",
 ] }
-neohook = "0.16.*"
+# neohook = "0.16.*"
+neohook = { git = "https://github.com/AlienDwarf/neohook.git", branch = "feat/patch-hooks" }
 windows-link = "0.101.*"
 likely_stable = "0.1.3"
 # wraith-rs = { version = "0.1.8", features = ["full"] }
