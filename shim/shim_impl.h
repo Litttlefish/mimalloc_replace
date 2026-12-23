@@ -15,7 +15,6 @@ void mre_init(HANDLE heap, PFN_RtlFreeHeap f, PFN_RtlSizeHeap s)
   g_RtlFreeHeap = f;
   g_RtlSizeHeap = s;
   mi_option_set_default(mi_option_generic_collect, 32768);
-  mi_option_set_default(mi_option_purge_delay, 100);
 }
 
 void mre_auto_process_init(void) { _mi_auto_process_init(); }
@@ -120,5 +119,7 @@ void *mi_srecalloc(void *p, size_t count, size_t size)
 
 void *mi_sexpand(void *p, size_t n)
 {
+  if (mi_any_heap_contains(p))
+    return mi_expand(p, n);
   return (n <= mi_smsize(p)) ? p : NULL;
 }

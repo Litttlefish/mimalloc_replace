@@ -95,7 +95,7 @@ mimalloc 本身提供了`mimalloc-redirect.dll`和`minject.exe`，可以通过�
 2. 启用了 `MI_SKIP_COLLECT_ON_EXIT` 功能，在程序退出时不会主动回收内存，而是由操作系统自行完成。
     P.S. 这一条其实没有用，因为 `mimalloc-replace` 并没有调用 `mi_process_done`，本来就不会在退出时回收内存，这更像是声明(
 
-如有需求请自行修改 `build.rs` 并编译。
+对于老设备，本repo也提供了使用 `compat` 编译特性的版本，此版本没有使用平台 / 向量化支持，可以使用。
 
 ## 关于初始化
 

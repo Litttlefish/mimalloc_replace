@@ -22,45 +22,47 @@ fn main() {
         .define("MI_DEBUG", "0")
         .define("NDEBUG", "1");
 
+    let opt = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default() == "x86_64";
+
     // if env::var_os("CARGO_FEATURE_DEBUG").is_some() {
     //     build.define("MI_DEBUG", "2").define("MI_SHOW_ERRORS", "1");
     // } else {
     //     build.define("MI_DEBUG", "0").define("NDEBUG", "1");
     // }
     if build.get_compiler().is_like_msvc() || build.get_compiler().is_like_clang_cl() {
-        if cfg!(target_feature = "avx2") {
-            build.flag("/arch:AVX2").define("MI_OPT_SIMD", "1");
-        } else if cfg!(target_feature = "sse4.2") {
-            // build.flag("/arch:SSE4.2").define("MI_OPT_SIMD", "1");
+        if !cfg!(feature = "compat") {
+            build.flag("/arch:AVX2");
+            if opt {
+                build.define("MI_OPT_SIMD", "1");
+            }
         }
         build
             .cpp(true)
             .flag("/Zc:__cplusplus")
             .flag("/O2")
             .flag("/Zc:inline")
-            .flag("/GT")
             .flag("/Gy")
             .flag("/Ob3")
             .std("c++17");
         println!("cargo:rustc-link-arg=/ENTRY:raw_main");
     } else {
-        if cfg!(target_feature = "avx2") {
-            build
-                .flag("-march=haswell")
-                .flag("-mavx2")
-                .define("MI_OPT_SIMD", "1");
-        } else if cfg!(target_feature = "sse4.2") {
-            build
-                .flag("-march=nehalem")
-                .flag("-msse4.2")
-                .define("MI_OPT_SIMD", "1");
+        if !cfg!(feature = "compat") {
+            build.flag("-march=x86-64-v3");
+            // .flag("-mtune=haswell")
+            if opt {
+                build.define("MI_OPT_SIMD", "1");
+            }
+        } else {
+            build.flag("-march=x86-64-v2");
         }
         build
             .flag("-Wno-unknown-pragmas")
             .flag("-Wno-date-time")
             .flag("-flto")
+            .flag("-ffat-lto-objects")
             .flag("-ffunction-sections")
             .flag("-fdata-sections")
+            .flag("-std=c23")
             .flag("-O3")
             // .flag("-fms-extensions")
             .flag("-fomit-frame-pointer")
